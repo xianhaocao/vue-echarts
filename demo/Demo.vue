@@ -7,6 +7,8 @@ import { track } from "@vercel/analytics";
 import darkTheme from "echarts/lib/theme/dark.js";
 
 import { INIT_OPTIONS_KEY, THEME_KEY } from "../src/ECharts";
+import { useSystemTheme } from "../src/composables/useSystemTheme";
+
 import type { InitOptions } from "../src/types";
 
 import BarChart from "./examples/BarChart.vue";
@@ -21,7 +23,6 @@ import GlChart from "./examples/GlChart.vue";
 import ManualChart from "./examples/ManualChart.vue";
 
 import CodeGen from "./CodeGen.vue";
-import { useDemoDark } from "./composables/useDemoDark";
 import {
   getScrollLockTarget,
   getScrollbarWidth,
@@ -35,7 +36,13 @@ use([CanvasRenderer, SVGRenderer]);
 
 registerTheme("dark", darkTheme);
 
-const isDark = useDemoDark();
+const { theme, actualTheme, setTheme } = useSystemTheme('auto', 'vue-echarts-demo-theme');
+
+// Create a wrapper ref for backwards compatibility with existing UI
+const isDark = computed({
+  get: () => actualTheme.value === 'dark',
+  set: (value) => setTheme(value ? 'dark' : 'light')
+});
 
 const params = useUrlSearchParams<{ renderer?: Renderer }>();
 
@@ -46,8 +53,6 @@ const selectedRenderer = computed<Renderer>(() =>
 const initOptions = computed<InitOptions>(() => ({
   renderer: selectedRenderer.value,
 }));
-
-const theme = computed(() => (isDark.value ? "dark" : undefined));
 
 provide(INIT_OPTIONS_KEY, initOptions);
 provide(THEME_KEY, theme);
@@ -175,25 +180,33 @@ watch(codeOpen, applyCodegenState, { immediate: true });
         :class="[
           'toggle',
           'theme-toggle',
-          isDark ? 'right-active' : 'left-active',
+          theme === 'auto' ? 'middle-active' : theme === 'dark' ? 'right-active' : 'left-active',
         ]"
         role="group"
         aria-label="Theme"
       >
         <div class="indicator" aria-hidden="true"></div>
         <button
-          :class="{ active: !isDark }"
-          :aria-pressed="!isDark"
+          :class="{ active: theme === 'light' }"
+          :aria-pressed="theme === 'light'"
           type="button"
-          @click="isDark = false"
+          @click="setTheme('light')"
         >
           Light
         </button>
         <button
-          :class="{ active: isDark }"
-          :aria-pressed="isDark"
+          :class="{ active: theme === 'auto' }"
+          :aria-pressed="theme === 'auto'"
           type="button"
-          @click="isDark = true"
+          @click="setTheme('auto')"
+        >
+          Auto
+        </button>
+        <button
+          :class="{ active: theme === 'dark' }"
+          :aria-pressed="theme === 'dark'"
+          type="button"
+          @click="setTheme('dark')"
         >
           Dark
         </button>
@@ -390,13 +403,17 @@ textarea {
   top: calc(var(--space-1) * 0.75);
   bottom: calc(var(--space-1) * 0.75);
   left: calc(var(--space-1) * 0.75);
-  width: calc(50% - var(--space-1) * 0.75);
+  width: calc(33.333% - var(--space-1) * 0.75);
   border-radius: calc(var(--r-m) - var(--space-1) * 0.75);
   background: color-mix(in srgb, var(--accent) 18%, var(--surface) 82%);
   transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 .toggle.right-active .indicator {
+  transform: translateX(200%);
+}
+
+.toggle.middle-active .indicator {
   transform: translateX(100%);
 }
 
