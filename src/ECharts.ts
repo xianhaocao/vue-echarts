@@ -11,6 +11,7 @@ import {
   nextTick,
   watchEffect,
   toValue,
+  defineEmits,
 } from "vue";
 import { init as initChart } from "echarts/core";
 import type { EChartsOption } from "echarts";
@@ -71,7 +72,7 @@ export default defineComponent({
   },
   emits: {} as unknown as Emits,
   slots: Object as SlotsTypes,
-  setup(props, { attrs, expose, slots }) {
+  setup(props, { attrs, expose, slots, emit }) {
     const root = shallowRef<EChartsElement>();
     const chart = shallowRef<EChartsType>();
     const defaultTheme = inject(THEME_KEY, null);
@@ -324,7 +325,16 @@ export default defineComponent({
     watch(
       realTheme,
       (theme) => {
-        chart.value?.setTheme(theme || {});
+        if (chart.value) {
+          // Add smooth transition for theme changes
+          chart.value.setOption({
+            animationDuration: 300,
+            animationEasing: 'cubicOut'
+          });
+          chart.value.setTheme(theme || {});
+          // Emit theme-changed event
+          emit('theme-changed', theme);
+        }
       },
       {
         deep: true,
