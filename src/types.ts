@@ -111,4 +111,5 @@ export type Emits = MouseEmits &
   OtherEmits & {
     rendered: (params: { elapsedTime: number }) => void;
     finished: () => void;
+    'theme-changed': (theme: Theme | null) => void;
   } & ZRenderEmits;

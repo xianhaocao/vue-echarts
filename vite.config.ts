@@ -14,4 +14,17 @@ export default defineConfig({
       plugins: [postcssNested()],
     },
   },
+  resolve: {
+    extensions: ['.mjs', '.js', '.ts', '.jsx', '.tsx', '.json'],
+    alias: {
+      '@': '/Users/xianhao/Desktop/remoteWork/project/Swan/vue-echarts/src',
+      'vue': '/Users/xianhao/Desktop/remoteWork/project/Swan/vue-echarts/node_modules/vue',
+      '@vueuse/core': '/Users/xianhao/Desktop/remoteWork/project/Swan/vue-echarts/node_modules/@vueuse/core',
+      'echarts': '/Users/xianhao/Desktop/remoteWork/project/Swan/vue-echarts/node_modules/echarts',
+      '@vercel/analytics': '/Users/xianhao/Desktop/remoteWork/project/Swan/vue-echarts/node_modules/@vercel/analytics'
+    }
+  },
+  optimizeDeps: {
+    include: ['vue', '@vueuse/core', 'echarts', '@vercel/analytics']
+  }
 });
