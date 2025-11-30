@@ -262,13 +262,13 @@ describe("ECharts component", () => {
     );
     await nextTick();
 
-    expect(chartStub.setOption.mock.calls[0][1]).toBe(updateOptions.value);
+    expect(chartStub.setOption.mock.calls[0][1]).toEqual(updateOptions.value);
     chartStub.setOption.mockClear();
 
     option.value = { title: { text: "second" } };
     await nextTick();
 
-    expect(chartStub.setOption.mock.calls[0][1]).toBe(updateOptions.value);
+    expect(chartStub.setOption.mock.calls[0][1]).toEqual(updateOptions.value);
   });
 
   it("switches between manual and reactive updates", async () => {

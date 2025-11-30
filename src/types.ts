@@ -11,8 +11,48 @@ export type Theme = NonNullable<InitParameters[1]>;
 export type ThemeInjection = Injection<Theme>;
 export type InitOptions = NonNullable<InitParameters[2]>;
 export type InitOptionsInjection = Injection<InitOptions>;
-export type UpdateOptions = SetOptionOpts;
+export type UpdateOptions = SetOptionOpts & {
+  batch?: boolean;
+  throttle?: number;
+  animation?: {
+    duration?: number;
+    easing?: string;
+    delay?: number;
+  };
+};
 export type UpdateOptionsInjection = Injection<UpdateOptions>;
+
+export type BatchUpdateOptions = {
+  batchSize?: number;
+  interval?: number;
+  animation?: {
+    duration?: number;
+    easing?: string;
+    delay?: number;
+  };
+};
+
+export type DataSamplingOptions = {
+  enabled?: boolean;
+  threshold?: number;
+  method?: 'average' | 'max' | 'min' | 'sum' | 'median';
+};
+
+export type VirtualizationOptions = {
+  enabled?: boolean;
+  itemHeight?: number;
+  visibleCount?: number;
+};
+
+export type OptimizationOptions = {
+  batchUpdate?: BatchUpdateOptions;
+  dataSampling?: DataSamplingOptions;
+  virtualization?: VirtualizationOptions;
+};
+
+export type OptionWithOptimization = Option & {
+  optimization?: OptimizationOptions;
+};
 
 export type EChartsType = ReturnType<InitType>;
 

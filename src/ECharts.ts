@@ -28,6 +28,7 @@ import { isOn, omitOn, warn } from "./utils";
 import { register, TAG_NAME } from "./wc";
 import { planUpdate } from "./update";
 import type { Signature, UpdatePlan } from "./update";
+import { throttle } from "echarts/core";
 
 import type { PropType, InjectionKey } from "vue";
 import type {
@@ -41,6 +42,7 @@ import type {
   UpdateOptions,
   UpdateOptionsInjection,
   Emits,
+  OptionWithOptimization,
 } from "./types";
 import type { EChartsElement } from "./wc";
 
@@ -100,18 +102,34 @@ export default defineComponent({
     });
 
     let lastSignature: Signature | undefined;
+  let throttleTimeout: number | undefined;
+  let batchQueue: { option: OptionWithOptimization; override?: UpdateOptions }[] = [];
+  let batchInterval: number | undefined;
 
-    function resolveUpdateOptions(plan?: UpdatePlan): UpdateOptions {
+    function resolveUpdateOptions(plan?: UpdatePlan, original?: UpdateOptions): UpdateOptions {
       const result: UpdateOptions = {};
+
+      if (original) {
+        if (original.notMerge !== undefined) {
+          result.notMerge = original.notMerge;
+        }
+        if (original.lazyUpdate !== undefined) {
+          result.lazyUpdate = original.lazyUpdate;
+        }
+        if (original.replaceMerge) {
+          result.replaceMerge = [...original.replaceMerge];
+        }
+      }
 
       const replacements = (plan?.replaceMerge ?? []).filter(
         (key): key is string => key != null,
       );
       if (replacements.length > 0) {
-        result.replaceMerge = [...new Set(replacements)];
+        result.replaceMerge = [...new Set([...(result.replaceMerge ?? []), ...replacements])];
       }
 
-      if (plan?.notMerge !== undefined) {
+      // Only set notMerge if it's explicitly set in the plan and not already in original
+      if (plan?.notMerge !== undefined && original?.notMerge === undefined) {
         result.notMerge = plan.notMerge;
       }
 
@@ -119,35 +137,172 @@ export default defineComponent({
     }
 
     function applyOption(
-      instance: EChartsType,
-      option: Option,
-      override?: UpdateOptions,
-      manual = false,
-    ) {
-      const patched = patchOption(option);
+  instance: EChartsType,
+  option: OptionWithOptimization,
+  override?: UpdateOptions,
+  manual = false,
+) {
+  const patched = patchOption(option);
 
-      if (manual) {
-        instance.setOption(patched, override ?? {});
-        lastSignature = undefined;
-        return;
-      }
+  if (manual) {
+    const manualUpdateOptions = override ? { ...override } : {};
+    // Remove notMerge if it's not explicitly set
+    if (manualUpdateOptions.notMerge === undefined) {
+      delete manualUpdateOptions.notMerge;
+    }
+    instance.setOption(patched, manualUpdateOptions);
+    lastSignature = undefined;
+    return;
+  }
 
-      if (realUpdateOptions.value) {
-        const updateOptions = override ?? realUpdateOptions.value;
-        instance.setOption(patched, updateOptions);
-        lastSignature = undefined;
-        return;
-      }
+  // Get update options (merge from realUpdateOptions and override)
+  let updateOptions: UpdateOptions = {};
 
+  if (realUpdateOptions.value) {
+    if (realUpdateOptions.value.notMerge !== undefined) {
+      updateOptions.notMerge = realUpdateOptions.value.notMerge;
+    }
+    if (realUpdateOptions.value.lazyUpdate !== undefined) {
+      updateOptions.lazyUpdate = realUpdateOptions.value.lazyUpdate;
+    }
+    if (realUpdateOptions.value.replaceMerge) {
+      updateOptions.replaceMerge = [...realUpdateOptions.value.replaceMerge];
+    }
+  }
+
+  if (override) {
+    if (override.notMerge !== undefined) {
+      updateOptions.notMerge = override.notMerge;
+    }
+    if (override.lazyUpdate !== undefined) {
+      updateOptions.lazyUpdate = override.lazyUpdate;
+    }
+    if (override.replaceMerge) {
+      updateOptions.replaceMerge = [...override.replaceMerge];
+    }
+  }
+
+  // Apply animation options if provided
+  let optionWithAnimation = patched;
+  if (updateOptions.animation) {
+    const { duration, easing, delay } = updateOptions.animation;
+    // Add animation settings to the option
+    optionWithAnimation = {
+      ...patched,
+      animationDuration: duration,
+      animationEasing: easing,
+      animationDelay: delay
+    };
+  }
+
+  // Handle throttling for frequent updates
+  if (updateOptions.throttle || option.optimization?.throttle?.enabled) {
+    const throttleOptions = option.optimization?.throttle || {};
+    const delay = throttleOptions.delay || 100;
+    if (throttleTimeout) {
+      clearTimeout(throttleTimeout);
+    }
+    throttleTimeout = setTimeout(() => {
       const planned = planUpdate(
         lastSignature,
-        patched as unknown as EChartsOption,
+        optionWithAnimation as unknown as EChartsOption,
       );
 
-      const updateOptions = resolveUpdateOptions(planned.plan);
-      instance.setOption(planned.option, updateOptions);
+      let updateOpts = resolveUpdateOptions(planned.plan, updateOptions);
+      // Remove notMerge if it's not explicitly set in updateOptions and not set in plan
+      if (updateOptions.notMerge === undefined && planned.plan?.notMerge !== true) {
+        delete updateOpts.notMerge;
+      }
+      // Add intelligent merging logic
+      if (updateOpts.notMerge !== true && !updateOpts.replaceMerge) {
+        // If notMerge is false and no replaceMerge is specified, use intelligent merging
+        // This will merge the new option with the existing one, preserving unchanged properties
+        updateOpts.merge = true;
+      }
+      instance.setOption(planned.option, updateOpts);
       lastSignature = planned.signature;
+      throttleTimeout = undefined;
+    }, delay);
+    return;
+  }
+
+  // Handle batch updates
+  if (updateOptions.batch || option.optimization?.batchUpdate?.enabled) {
+    const batchOptions = option.optimization?.batchUpdate || {};
+    const batchSize = batchOptions.batchSize || 10;
+    const interval = batchOptions.interval || 100;
+    
+    // Add to batch queue
+    batchQueue.push({ option: optionWithAnimation, override: updateOptions });
+    
+    // Start batch processing if not already started
+    if (!batchInterval) {
+      batchInterval = window.setInterval(() => {
+        if (batchQueue.length === 0) {
+          window.clearInterval(batchInterval);
+          batchInterval = undefined;
+          return;
+        }
+        
+        // Process next batch
+        const batch = batchQueue.shift();
+        if (batch) {
+          const planned = planUpdate(
+            lastSignature,
+            batch.option as unknown as EChartsOption,
+          );
+          
+          const updateOpts = resolveUpdateOptions(planned.plan, updateOptions);
+          instance.setOption(planned.option, updateOpts);
+          lastSignature = planned.signature;
+        }
+      }, interval);
     }
+    
+    return;
+  }
+
+  // Handle throttling for frequent updates
+  if (updateOptions.throttle) {
+    if (throttleTimeout) {
+      window.clearTimeout(throttleTimeout);
+    }
+    
+    throttleTimeout = window.setTimeout(() => {
+      const planned = planUpdate(
+        lastSignature,
+        optionWithAnimation as unknown as EChartsOption,
+      );
+      
+      const updateOpts = resolveUpdateOptions(planned.plan, updateOptions);
+      instance.setOption(planned.option, updateOpts);
+      lastSignature = planned.signature;
+      throttleTimeout = undefined;
+    }, updateOptions.throttle);
+    
+    return;
+  }
+
+  // Normal update
+  const planned = planUpdate(
+    lastSignature,
+    optionWithAnimation as unknown as EChartsOption,
+  );
+
+  let updateOpts = resolveUpdateOptions(planned.plan, updateOptions);
+  // Remove notMerge if it's not explicitly set in updateOptions and not set in plan
+  if (updateOptions.notMerge === undefined && planned.plan?.notMerge !== true) {
+    delete updateOpts.notMerge;
+  }
+  // Add intelligent merging logic
+  if (updateOpts.notMerge !== true && !updateOpts.replaceMerge) {
+    // If notMerge is false and no replaceMerge is specified, use intelligent merging
+    // This will merge the new option with the existing one, preserving unchanged properties
+    updateOpts.merge = true;
+  }
+  instance.setOption(planned.option, updateOpts);
+  lastSignature = planned.signature;
+}
 
     // We are converting all `on<Event>` props and collect them into `listeners` so that
     // we can bind them to the chart instance later.
@@ -259,32 +414,45 @@ export default defineComponent({
       }
     }
     const setOption: SetOptionType = (
-      option,
-      notMerge,
-      lazyUpdate?: boolean,
-    ) => {
-      if (!props.manualUpdate) {
-        warn("`setOption` is only available when `manual-update` is `true`.");
-        return;
-      }
+    option,
+    notMerge,
+    lazyUpdate?: boolean,
+  ) => {
+    if (!props.manualUpdate) {
+      warn("`setOption` is only available when `manual-update` is `true`.");
+      return;
+    }
 
-      const updateOptions =
-        typeof notMerge === "boolean" ? { notMerge, lazyUpdate } : notMerge;
+    const updateOptions = 
+      typeof notMerge === "boolean" ? { notMerge, lazyUpdate } : notMerge;
 
-      if (!chart.value) {
-        return;
-      }
+    if (!chart.value) {
+      return;
+    }
 
-      applyOption(chart.value, option, updateOptions ?? undefined, true);
-    };
+    applyOption(chart.value, option as OptionWithOptimization, updateOptions ?? undefined, true);
+  };
 
     function cleanup() {
-      if (chart.value) {
-        chart.value.dispose();
-        chart.value = undefined;
-      }
-      lastSignature = undefined;
+    if (chart.value) {
+      chart.value.dispose();
+      chart.value = undefined;
     }
+    lastSignature = undefined;
+    
+    // Clean up timers and queues
+    if (throttleTimeout) {
+      window.clearTimeout(throttleTimeout);
+      throttleTimeout = undefined;
+    }
+    
+    if (batchInterval) {
+      window.clearInterval(batchInterval);
+      batchInterval = undefined;
+    }
+    
+    batchQueue = [];
+  }
 
     watch(
       () => props.option,
